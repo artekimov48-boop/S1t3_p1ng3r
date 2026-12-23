@@ -8,9 +8,10 @@ import json
 from datetime import datetime
 import os
 
-CONFIG_FILE = "sites_list.json"
+# Приложение-монитор сайтов на Tkinter, проверяющее доступность веб-сайтов и отображающее результаты.
+CONFIG_FILE = "sites.json"  # JSON‑файл, хранящий список URL для мониторинга.
 
-# ─── Цветовая палитра ───────────────────────────────────────────────
+# Палитра цветов, используемая в пользовательском интерфейсе.
 COLORS = {
     "bg":           "#1e1e2e",   # основной фон
     "bg_light":     "#2a2a3e",   # панели
@@ -29,15 +30,23 @@ COLORS = {
 }
 
 def load_sites():
+    """
+    Загружает список мониторинговых сайтов из JSON‑файла конфигурации. Если файл не существует или повреждён, возвращается список сайтов по умолчанию.
+    """
     if os.path.exists(CONFIG_FILE):
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
+            # Ошибка чтения файла – перейти к значениям по умолчанию
             pass
+    # Сайты по умолчанию для мониторинга
     return ["https://google.com", "https://yandex.ru", "https://github.com"]
 
-def check_site(url):
+def assess_site(url):
+    """
+    Выполняет HTTP‑GET‑запрос к указанному URL и возвращает информацию о статусе. Возвращает кортеж: (сообщение о статусе, http_code, время отклика в миллисекундах, метка времени, тег).
+    """
     start_time = time.time()
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     try:
@@ -54,55 +63,71 @@ def check_site(url):
     except Exception:
         return "Ошибка запроса", "N/A", "-", now_str, "ERROR"
 
-class SiteMonitorApp:
+class SiteMonitorApplication:
+    """
+    Основной класс приложения, который создает главное окно, управляет мониторингом сайтов и обрабатывает пользовательские действия.
+    """
     def __init__(self, root):
+        """
+        Инициализирует главное окно и все элементы пользовательского интерфейса.
+        """
         self.root = root
         self.root.title("Монитор доступности сайтов v1.2 — Site Pinger")
         self.root.geometry("900x620")
         self.root.minsize(800, 500)
         self.root.configure(bg=COLORS["bg"])
 
+        # Загружаем настроенные сайты и инициализируем структуры данных
         self.sites = load_sites()
-        self.history = []
-        self.results = {}
-        self.second_row_frame = None  # will be created later
+        self.history = []          # Список прошлых проверок (словарь)
+        self.results = {}          # Текущий статус каждого сайта
+        self.second_row_frame = None  # Фрейм для дополнительных управляющих кнопок
         self.stream_thread = None
         self.streaming = False
         self.current_ping_url = None
 
-        self._setup_styles()
-        self.setup_ui()
-        self.refresh_treeview()
+        # Настраиваем стили UI и создаём интерфейс
+        self._configure_styles()
+        self._create_ui()
+        self._update_treeview_display()
+        # Снова загружаем сайты, чтобы убедиться в актуальности списка (опционально)
         self.sites = load_sites()
         self.stream_thread = None
         self.streaming = False
         self.current_ping_url = None
 
-    # ─── Стили ttk ───────────────────────────────────────────────────
-    def _setup_styles(self):
+    # -----------------------------------------------------------------
+    # Настройка стилей UI
+    # -----------------------------------------------------------------
+    def _configure_styles(self):
+        """
+        Настраивает стили ttk‑виджетов для приложения, используя заданную палитру цветов.
+        """
         style = ttk.Style()
         style.theme_use("clam")
 
+        # Общий внешний вид
         style.configure(".", background=COLORS["bg"], foreground=COLORS["fg"],
                         fieldbackground=COLORS["bg_lighter"], bordercolor=COLORS["border"])
 
+        # Фреймы
         style.configure("TFrame", background=COLORS["bg"])
         style.configure("TLabel", background=COLORS["bg"], foreground=COLORS["fg"])
         style.configure("Dim.TLabel", background=COLORS["bg"], foreground=COLORS["fg_dim"],
                         font=("Segoe UI", 9, "italic"))
 
-        # LabelFrame
+        # Фрейм с подписью
         style.configure("TLabelframe", background=COLORS["bg_light"],
                         bordercolor=COLORS["border"], relief="flat")
         style.configure("TLabelframe.Label", background=COLORS["bg_light"],
                         foreground=COLORS["accent"], font=("Segoe UI", 10, "bold"))
 
-        # Entry
+        # Поля ввода
         style.configure("TEntry", fieldbackground=COLORS["bg_lighter"],
                         foreground=COLORS["fg"], insertcolor=COLORS["fg"],
                         bordercolor=COLORS["border"], padding=5)
 
-        # Кнопки — акцентная
+        # Кнопки‑акценты (основные действия)
         style.configure("Accent.TButton", background=COLORS["accent"],
                         foreground="#ffffff", font=("Segoe UI", 9, "bold"),
                         borderwidth=0, focuscolor=COLORS["accent"], padding=(12, 6))
@@ -111,21 +136,21 @@ class SiteMonitorApp:
                               ("disabled", COLORS["bg_lighter"])],
                   foreground=[("disabled", COLORS["fg_dim"])])
 
-        # Кнопки — обычная
+        # Обычные кнопки
         style.configure("TButton", background=COLORS["bg_lighter"],
                         foreground=COLORS["fg"], font=("Segoe UI", 9),
                         borderwidth=0, focuscolor=COLORS["bg_lighter"], padding=(10, 6))
         style.map("TButton",
                   background=[("active", COLORS["border"])])
 
-        # Кнопка удаления — красная
+        # Кнопки‑опасности (удаление)
         style.configure("Danger.TButton", background=COLORS["danger"],
                         foreground="#ffffff", font=("Segoe UI", 9, "bold"),
                         borderwidth=0, padding=(12, 6))
         style.map("Danger.TButton",
                   background=[("active", "#c0392b")])
 
-        # Treeview
+        # Таблица (Treeview)
         style.configure("Treeview",
                         background=COLORS["bg_light"],
                         foreground=COLORS["fg"],
@@ -145,7 +170,7 @@ class SiteMonitorApp:
                   background=[("selected", COLORS["accent"])],
                   foreground=[("selected", "#ffffff")])
 
-        # Scrollbar
+        # Прокрутка
         style.configure("Vertical.TScrollbar",
                         background=COLORS["bg_lighter"],
                         troughcolor=COLORS["bg"],
@@ -154,7 +179,7 @@ class SiteMonitorApp:
         style.map("Vertical.TScrollbar",
                   background=[("active", COLORS["accent"])])
 
-        # Progressbar
+        # Прогресс‑бар
         style.configure("Accent.Horizontal.TProgressbar",
                         background=COLORS["accent"],
                         troughcolor=COLORS["bg_lighter"],
@@ -162,8 +187,14 @@ class SiteMonitorApp:
                         lightcolor=COLORS["accent"],
                         darkcolor=COLORS["accent"])
 
-    # ─── Интерфейс ───────────────────────────────────────────────────
-    def setup_ui(self):
+    # -----------------------------------------------------------------
+    # Создание пользовательского интерфейса
+    # -----------------------------------------------------------------
+    def _create_ui(self):
+        """
+        Создаёт главное пользовательское интерфейс, включая заголовок, панели управления,
+        кнопки, индикатор прогресса, метку статуса, вспомогательные элементы и таблицу списка сайтов (Treeview).
+        """
         # Заголовок
         header = tk.Frame(self.root, bg=COLORS["bg"])
         header.pack(fill="x", padx=15, pady=(12, 0))
@@ -182,24 +213,24 @@ class SiteMonitorApp:
         self.url_entry = ttk.Entry(top_frame, width=42)
         self.url_entry.pack(side="left", padx=4)
         self.url_entry.insert(0, "https://google.com")
-        self.url_entry.bind("<FocusOut>", self._ensure_https)  # автозаполнение https://
+        self.url_entry.bind("<FocusOut>", self._ensure_https_prefix)  # Автодобавление https://
 
         ttk.Button(top_frame, text="Добавить", style="Accent.TButton",
-                   command=self.add_site).pack(side="left", padx=6)
+                   command=self._add_new_site).pack(side="left", padx=6)
         ttk.Button(top_frame, text="Удалить", style="Danger.TButton",
-                   command=self.remove_site).pack(side="left", padx=2)
+                   command=self._remove_site).pack(side="left", padx=2)
 
-        # Панель действий
+        # Строка кнопок действий
         action_frame = tk.Frame(self.root, bg=COLORS["bg"])
         action_frame.pack(fill="x", padx=15, pady=6)
 
         self.btn_check_all = ttk.Button(action_frame, text="Проверить все",
                                         style="Accent.TButton",
-                                        command=self.start_check_thread)
+                                        command=self._start_check_process)
         self.btn_check_all.pack(side="left", padx=(0, 6))
 
         ttk.Button(action_frame, text="Экспорт CSV",
-                   command=self.export_csv).pack(side="left", padx=2)
+                   command=self._export_to_csv).pack(side="left", padx=2)
 
         self.progress = ttk.Progressbar(action_frame, mode="indeterminate",
                                         style="Accent.Horizontal.TProgressbar",
@@ -211,31 +242,30 @@ class SiteMonitorApp:
                                    font=("Segoe UI", 9, "italic"))
         self.lbl_status.pack(side="right", padx=4)
 
-        # Frame for second row of controls (initially hidden)
+        # Вторая строка управляющих кнопок (скрыта по умолчанию)
         self.second_row_frame = tk.Frame(self.root, bg=COLORS["bg"])
         self.second_row_frame.pack(fill="x", padx=15, pady=6)
-        self.second_row_frame.pack_forget()  # скрываем пока
+        self.second_row_frame.pack_forget()  # скрыть до нужного момента
 
-        # Arrow‑кнопка, переключающий второй ряд (дочерний элемент action_frame)
+        # Кнопка‑стрелочка для переключения видимости второй строки
         self.btn_toggle_second = ttk.Button(action_frame, text="▶", style="Accent.TButton",
-                                            command=self.toggle_second_row)
+                                            command=self._toggle_secondary_controls)
         self.btn_toggle_second.pack(side="left", padx=(0, 6))
 
-        # Кнопки второго ряда
+        # Кнопки во второй строке
         self.btn_check_selected = ttk.Button(self.second_row_frame, text="Проверьте выбранный сайт",
-                                             style="Accent.TButton", command=self.check_selected_site)
+                                             style="Accent.TButton", command=self._check_single_site)
         self.btn_check_selected.pack(side="left", padx=5)
 
         self.btn_stream = ttk.Button(self.second_row_frame, text="Запустить стриминг пинга", style="Accent.TButton",
-                                     command=self.start_streaming_ping)
+                                     command=self._start_streaming_check)
         self.btn_stream.pack(side="left", padx=5)
 
-        # New button to change URL
         self.btn_change_url = ttk.Button(self.second_row_frame, text="Изменить URL", style="Accent.TButton",
-                                         command=self.change_url)
+                                         command=self._modify_site_url)
         self.btn_change_url.pack(side="left", padx=5)
 
-        # Таблица
+        # Таблица списка сайтов (Treeview)
         table_frame = tk.Frame(self.root, bg=COLORS["bg"])
         table_frame.pack(fill="both", expand=True, padx=15, pady=(6, 15))
 
@@ -257,10 +287,10 @@ class SiteMonitorApp:
         scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscroll=scrollbar.set)
         self.tree.pack(side="left", fill="both", expand=True)
-        self.tree.bind("<<TreeviewSelect>>", lambda e: self._update_second_row_buttons_state())
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self._update_secondary_controls_state())
         scrollbar.pack(side="right", fill="y")
 
-        # Цветовые теги строк
+        # Теги для строк таблицы
         self.tree.tag_configure("OK", background=COLORS["success_bg"],
                                 foreground=COLORS["success"])
         self.tree.tag_configure("ERROR", background=COLORS["danger_bg"],
@@ -268,12 +298,80 @@ class SiteMonitorApp:
         self.tree.tag_configure("PENDING", background=COLORS["pending_bg"],
                                 foreground=COLORS["fg_dim"])
 
-    # ─── Логика ──────────────────────────────────────────────────────
-    def save_sites(self):
+    # -----------------------------------------------------------------
+    # Вспомогательные методы
+    # -----------------------------------------------------------------
+    def _ensure_https_prefix(self, event):
+        """
+        Убедиться, что в поле ввода URL присутствует префикс 'https://'.
+        """
+        url = self.url_entry.get().strip()
+        if not (url.startswith("http://") or url.startswith("https://")):
+            self.url_entry.delete(0, tk.END)
+            self.url_entry.insert(0, "https://")
+
+    def _modify_site_url(self):
+        """
+        Открывает диалог для изменения URL выбранного сайта.
+        """
+        selected = self.tree.selection()
+        if not selected:
+            messagebox.showwarning("Выбор", "Выберите сайт для изменения URL.")
+            return
+        old_url = selected[0]
+
+        if old_url not in self.sites:
+            messagebox.showerror("Ошибка", "URL не найден в списке.")
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title("Изменить URL")
+        dlg.geometry("400x120")
+        dlg.transient(self.root)
+        dlg.grab_set()
+
+        ttk.Label(dlg, text="Текущий URL:").pack(pady=5)
+        url_var = tk.StringVar(value=old_url)
+        url_entry = ttk.Entry(dlg, textvariable=url_var, width=40)
+        url_entry.pack(pady=5)
+
+        def on_ok():
+            new_url = url_var.get().strip()
+            if not new_url:
+                messagebox.showwarning("Ошибка", "URL не может быть пустым.")
+                return
+            if not (new_url.startswith("http://") or new_url.startswith("https://")):
+                new_url = "https://" + new_url
+
+            try:
+                idx = self.sites.index(old_url)
+                self.sites[idx] = new_url
+                if old_url in self.results:
+                    result = self.results[old_url]
+                    del self.results[old_url]
+                    self.results[new_url] = result
+                self._update_treeview_display()
+                messagebox.showinfo("Успех", f"URL изменён на {new_url}")
+            except ValueError:
+                messagebox.showerror("Ошибка", "URL не найден в списке.")
+            dlg.destroy()
+
+        ttk.Button(dlg, text="OK", command=on_ok).pack(side="right", padx=5)
+        ttk.Button(dlg, text="Отмена", command=dlg.destroy).pack(side="left", padx=5)
+
+    # -----------------------------------------------------------------
+    # Управление данными
+    # -----------------------------------------------------------------
+    def _save_sites(self):
+        """
+        Сохраняет текущий список мониторинговых сайтов в JSON‑файл конфигурации.
+        """
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(self.sites, f, ensure_ascii=False, indent=2)
 
-    def refresh_treeview(self):
+    def _update_treeview_display(self):
+        """
+        Обновляет отображение в Treeview, отражая текущие сайты и их статусы.
+        """
         for item in self.tree.get_children():
             self.tree.delete(item)
         for url in self.sites:
@@ -287,24 +385,31 @@ class SiteMonitorApp:
                                  values=(url, "Не проверен", "-", "-", "-"),
                                  tags=("PENDING",))
 
-    def add_site(self):
+    def _add_new_site(self):
+        """
+        Добавляет новый сайт в список мониторинга после проверки URL.
+        """
         url = self.url_entry.get().strip()
         if not url:
             messagebox.showwarning("Ошибка ввода", "Введите URL-адрес!")
             return
-        # Ensure https prefix
+
+        # Убедиться, что схема https присутствует
         if not (url.startswith("http://") or url.startswith("https://")):
             url = "https://" + url
 
         if url not in self.sites:
             self.sites.append(url)
-            self.save_sites()
-            self.refresh_treeview()
+            self._save_sites()
+            self._update_treeview_display()
             self.url_entry.delete(0, tk.END)
         else:
             messagebox.showinfo("Информация", "Этот сайт уже есть в списке!")
 
-    def remove_site(self):
+    def _remove_site(self):
+        """
+        Удаляет выбранный сайт из списка мониторинга и удаляет его сохранённые результаты.
+        """
         selected = self.tree.selection()
         if not selected:
             messagebox.showwarning("Выбор", "Выберите сайт из списка для удаления.")
@@ -312,29 +417,47 @@ class SiteMonitorApp:
         for item in selected:
             if item in self.sites:
                 self.sites.remove(item)
-            self.results.pop(item, None)      # <-- убираем сохранённый результат
-        self.save_sites()
-        self.refresh_treeview()
+                self.results.pop(item, None)  # Удаляем сохранённые результаты
+        self._save_sites()
+        self._update_treeview_display()
 
-    def start_check_thread(self):
+    # -----------------------------------------------------------------
+    # Логика мониторинга
+    # -----------------------------------------------------------------
+    def _start_check_process(self):
+        """
+        Запускает фоновый поток, проверяющий статус всех настроенных сайтов.
+        Отключает кнопку «Проверить все» и показывает индикатор прогресса.
+        """
         self.btn_check_all.config(state="disabled")
         self.lbl_status.config(text="Выполняется проверка...", fg=COLORS["warning"])
         self.progress.start(12)
-        threading.Thread(target=self.run_checks, daemon=True).start()
+        threading.Thread(target=self._execute_checks, daemon=True).start()
 
-    def run_checks(self):
+    def _execute_checks(self):
+        """
+        Выполняет HTTP‑проверки для всех сайтов в текущем списке.
+        Сбор результатов и передача в метод обновления UI.
+        """
         results = []
         for url in self.sites:
-            res = check_site(url)
+            res = assess_site(url)
             results.append((url, res))
-        self.root.after(0, self.update_ui_after_check, results)
+        self.root.after(0, self._apply_check_results, results)
 
-    def update_ui_after_check(self, results):
+    def _apply_check_results(self, results):
+        """
+        Обновляет UI на основе результатов проверки:
+        - Обновляет записи в Treeview.
+        - Сохраняет результаты в self.results.
+        - Обновляет журнал истории.
+        - Показывает общий статус.
+        """
         self.progress.stop()
         self.history.clear()
         for url, res in results:
             status, code, resp_time, check_time, tag = res
-            self.results[url] = res          # <-- сохраняем результат
+            self.results[url] = res
             if self.tree.exists(url):
                 self.tree.item(url, values=(url, status, code, resp_time, check_time),
                                tags=(tag,))
@@ -355,7 +478,10 @@ class SiteMonitorApp:
             fg=color
         )
 
-    def export_csv(self):
+    def _export_to_csv(self):
+        """
+        Экспортирует историю проверок в CSV‑файл, выбираемый пользователем.
+        """
         if not self.history:
             messagebox.showwarning("Экспорт", "Нет данных для экспорта. Сначала проведите проверку.")
             return
@@ -378,28 +504,40 @@ class SiteMonitorApp:
             except Exception as e:
                 messagebox.showerror("Ошибка", f"Не удалось сохранить файл:\n{e}")
 
-    def toggle_second_row(self):
+    # -----------------------------------------------------------------
+    # Вторая строка управляющих кнопок
+    # -----------------------------------------------------------------
+    def _toggle_secondary_controls(self):
+        """
+        Показывает или скрывает вторую строку кнопок (проверка выбранного, стриминг, изменение URL).
+        """
         if self.second_row_frame.winfo_ismapped():
             self.second_row_frame.pack_forget()
             self.btn_toggle_second.config(text="▶")
         else:
             self.second_row_frame.pack(fill="x", padx=15, pady=6)
             self.btn_toggle_second.config(text="◀")
-            self._update_second_row_buttons_state()
+            self._update_secondary_controls_state()
 
-    def _update_second_row_buttons_state(self):
+    def _update_secondary_controls_state(self):
+        """
+        Включает или отключает вторичные кнопки в зависимости от того, выбран ли сайт.
+        """
         selected = self.tree.selection()
         enable = len(selected) > 0
         self.btn_check_selected.config(state="normal" if enable else "disabled")
         self.btn_stream.config(state="normal" if enable else "disabled")
 
-    def check_selected_site(self):
+    def _check_single_site(self):
+        """
+        Выполняет проверку одного сайта для текущего выбранного элемента.
+        """
         selected = self.tree.selection()
         if not selected:
             messagebox.showwarning("Выбор", "Выберите сайт для проверки.")
             return
         url = selected[0]
-        res = check_site(url)
+        res = assess_site(url)
         status, code, resp_time, check_time, tag = res
         if self.tree.exists(url):
             self.tree.item(url, values=(url, status, code, resp_time, check_time), tags=(tag,))
@@ -412,91 +550,63 @@ class SiteMonitorApp:
             fg=color
         )
 
-    def start_streaming_ping(self):
+    def _start_streaming_check(self):
+        """
+        Начинает периодическую проверку статуса выбранного сайта.
+        Проверка повторяется каждые 5 секунд, пока идёт стриминг.
+        """
         selected = self.tree.selection()
         if not selected:
             messagebox.showwarning("Выбор", "Выберите сайт для стриминга.")
             return
-        url = selected[0]
-        if self.streaming:  # already running → stop
-            self.stop_streaming()
+        if self.streaming:  # уже запущено – остановить
+            self._stop_streaming()
             return
-        self.current_ping_url = url
+        self.current_ping_url = selected[0]
         self.streaming = True
         self.btn_stream.config(text="Остановить стриминг")
-        self.stream_thread = threading.Thread(target=self._stream_loop, args=(url,), daemon=True)
+        self.stream_thread = threading.Thread(target=self._streaming_check_loop, args=(selected[0],), daemon=True)
         self.stream_thread.start()
 
-    def _stream_loop(self, url):
+    def _streaming_check_loop(self, url):
+        """
+        Повторно проверяет указанный URL каждые 5 секунд.
+        Обновляет UI через основной поток.
+        """
         while self.streaming:
-            res = check_site(url)
+            res = assess_site(url)
             status, code, resp_time, check_time, tag = res
-            self.root.after(0, lambda: self._update_stream_status(url, status, code, resp_time, check_time, tag))
-            time.sleep(5)  # интервал проверки
+            self.root.after(0, lambda: self._update_stream_status_display(url, status, code, resp_time, check_time, tag))
+            time.sleep(5)  # интервал между проверками
 
-    def _update_stream_status(self, url, status, code, resp_time, check_time, tag):
+    def _update_stream_status_display(self, url, status, code, resp_time, check_time, tag):
+        """
+        Обновляет UI, отражая последнюю результатику стриминга проверки.
+        """
         if self.tree.exists(url):
             self.tree.item(url, values=(url, status, code, resp_time, check_time), tags=(tag,))
         self.lbl_status.config(text=f"Стриминг пинга для {url}...", fg=COLORS["accent"])
 
-    def stop_streaming(self):
+    def _stop_streaming(self):
+        """
+        Останавливает цикл стриминга и сбрасывает элементы UI.
+        """
         self.streaming = False
         self.btn_stream.config(text="Запустить стриминг пинга")
 
-    # New method to change URL
-    def _ensure_https(self, event):
-        url = self.url_entry.get().strip()
-        if not (url.startswith("http://") or url.startswith("https://")):
-            self.url_entry.delete(0, tk.END)
-            self.url_entry.insert(0, "https://")
+    # -----------------------------------------------------------------
+    # Точка входа
+    # -----------------------------------------------------------------
+    def run(self):
+        """
+        Запускает главный цикл событий Tkinter.
+        """
+        root = tk.Tk()
+        app = SiteMonitorApplication(root)
+        root.mainloop()
 
-    def change_url(self):
-        selected = self.tree.selection()
-        if not selected:
-            messagebox.showwarning("Выбор", "Выберите сайт для изменения URL.")
-            return
-        old_url = selected[0]
-        if old_url not in self.sites:
-            messagebox.showerror("Ошибка", "URL не найден в списке.")
-            return
-        dlg = tk.Toplevel(self.root)
-        dlg.title("Изменить URL")
-        dlg.geometry("400x120")
-        dlg.transient(self.root)
-        dlg.grab_set()
-
-        ttk.Label(dlg, text="Текущий URL:").pack(pady=5)
-        url_var = tk.StringVar(value=old_url)
-        url_entry = ttk.Entry(dlg, textvariable=url_var, width=40)
-        url_entry.pack(pady=5)
-
-        def on_ok():
-            new_url = url_var.get().strip()
-            if not new_url:
-                messagebox.showwarning("Ошибка", "URL не может быть пустым.")
-                return
-            if not (new_url.startswith("http://") or new_url.startswith("https://")):
-                new_url = "https://" + new_url
-            # Update sites list
-            try:
-                idx = self.sites.index(old_url)
-                self.sites[idx] = new_url
-                # Update results dict
-                if old_url in self.results:
-                    result = self.results[old_url]
-                    del self.results[old_url]
-                    self.results[new_url] = result
-                # Refresh treeview
-                self.refresh_treeview()
-                messagebox.showinfo("Успех", f"URL изменён на {new_url}")
-            except ValueError:
-                messagebox.showerror("Ошибка", "URL не найден в списке.")
-            dlg.destroy()
-
-        ttk.Button(dlg, text="OK", command=on_ok).pack(side="right", padx=5)
-        ttk.Button(dlg, text="Отмена", command=dlg.destroy).pack(side="left", padx=5)
 
 if __name__ == "__main__":
     root = tk.Tk()
-    app = SiteMonitorApp(root)
-    root.mainloop()
+    app = SiteMonitorApplication(root)
+    app.run()
